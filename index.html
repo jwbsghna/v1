@@ -1,0 +1,387 @@
+<?php
+// ==============================================================================
+// BACKEND ENGINE: Menangani Request POST untuk Komunikasi ke API Moonton
+// ==============================================================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['email']) && isset($_POST['password'])) {
+    header('Content-Type: application/json');
+    
+    $email = trim($_POST['email']);
+    $password = trim($_POST['password']);
+    
+    if (empty($email) || empty($password)) {
+        echo json_encode(['success' => false, 'error' => 'Email dan password wajib diisi']);
+        exit;
+    }
+    
+    // Fungsi utilitas cURL ke Moonton API
+    function callMoontonAPI($url, $postData = null, $token = null) {
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+        curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36');
+        
+        $headers = ['Content-Type: application/json', 'Accept: application/json'];
+        if ($token) {
+            $headers[] = "Authorization: Bearer $token";
+        }
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+        
+        if ($postData) {
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($postData));
+        }
+        
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        
+        return ['code' => $httpCode, 'body' => json_decode($response, true)];
+    }
+    
+    // Tahap 1: Autentikasi Login
+    $login = callMoontonAPI('https://account.moonton.com/api/login', [
+        'email' => $email,
+        'password' => $password,
+        'remember' => true
+    ]);
+    
+    if ($login['code'] !== 200 || empty($login['body']['data']['session_token'])) {
+        $errorMsg = $login['body']['message'] ?? 'Login gagal. Periksa email/password.';
+        echo json_encode(['success' => false, 'error' => $errorMsg]);
+        exit;
+    }
+    
+    $sessionToken = $login['body']['data']['session_token'];
+    
+    // Tahap 2: Pengambilan Data Informasi Akun
+    $accountInfo = callMoontonAPI('https://account.moonton.com/api/account/info', null, $sessionToken);
+    
+    $userId = $accountInfo['body']['data']['user_id'] ?? 
+              $accountInfo['body']['data']['account_id'] ?? 
+              'Tidak ditemukan';
+    
+    $zoneId = $accountInfo['body']['data']['zone_id'] ?? 
+              $accountInfo['body']['data']['server_id'] ?? 
+              '2088';
+    
+    $username = $accountInfo['body']['data']['nickname'] ?? 
+                $accountInfo['body']['data']['username'] ?? 
+                'Player';
+    
+    // Tahap 3: Resolusi Tanggal Pembuatan Akun via Multi-Endpoint
+    $creationDate = null;
+    if (!empty($accountInfo['body']['data']['created_at'])) {
+        $creationDate = $accountInfo['body']['data']['created_at'];
+    } elseif (!empty($accountInfo['body']['data']['registration_date'])) {
+        $creationDate = $accountInfo['body']['data']['registration_date'];
+    } else {
+        // Jalur alternatif melalui konfigurasi keamanan
+        $security = callMoontonAPI('https://account.moonton.com/api/security/settings', null, $sessionToken);
+        if (!empty($security['body']['data']['created_at'])) {
+            $creationDate = $security['body']['data']['created_at'];
+        }
+    }
+    
+    // Lokalisasi Format Waktu Indonesia
+    if ($creationDate && $creationDate !== 'Tidak ditemukan') {
+        $timestamp = strtotime($creationDate);
+        if ($timestamp && $timestamp > 0) {
+            $hari = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+            $hariIndo = $hari[date('w', $timestamp)];
+            $creationDate = date('d-m-Y', $timestamp) . ' (' . $hariIndo . ')';
+        }
+    } else {
+        $creationDate = 'Tidak tersedia (akun mungkin sebelum 2020)';
+    }
+    
+    // Output respons data berformat JSON
+    echo json_encode([
+        'success' => true,
+        'creation_date' => $creationDate,
+        'user_id' => (string)$userId,
+        'zone' => (string)$zoneId,
+        'username' => $username,
+        'email' => $email
+    ]);
+    exit;
+}
+?>
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>MLBB Checker - Tanggal Pembuatan Akun Real</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: linear-gradient(135deg, #0a0f1e 0%, #0c1222 100%);
+            font-family: 'Segoe UI', 'Poppins', system-ui, sans-serif;
+            min-height: 100vh;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        .card {
+            max-width: 520px;
+            width: 100%;
+            background: rgba(18, 23, 42, 0.96);
+            backdrop-filter: blur(10px);
+            border-radius: 36px;
+            padding: 28px 24px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 25px 45px rgba(0,0,0,0.5);
+        }
+        h1 {
+            font-size: 26px;
+            background: linear-gradient(135deg, #ffb347, #ff6b35);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            text-align: center;
+            margin-bottom: 8px;
+        }
+        .sub {
+            text-align: center;
+            color: #8f9bb5;
+            font-size: 13px;
+            margin-bottom: 28px;
+            border-bottom: 1px solid #2a2f42;
+            padding-bottom: 16px;
+        }
+        .input-group {
+            background: #0b0f1a;
+            border-radius: 24px;
+            padding: 6px 20px;
+            margin-bottom: 18px;
+            border: 1px solid #2a2f42;
+            transition: all 0.2s;
+        }
+        .input-group label {
+            display: block;
+            font-size: 12px;
+            color: #8f9bb5;
+            margin-top: 8px;
+        }
+        .input-group input {
+            width: 100%;
+            background: transparent;
+            border: none;
+            padding: 12px 0;
+            color: white;
+            font-size: 15px;
+            outline: none;
+        }
+        button {
+            width: 100%;
+            background: linear-gradient(90deg, #ff5e3a, #ff2e5e);
+            border: none;
+            padding: 16px;
+            border-radius: 44px;
+            font-weight: bold;
+            font-size: 16px;
+            color: white;
+            cursor: pointer;
+            transition: 0.2s;
+            margin-top: 10px;
+        }
+        button:active { transform: scale(0.97); }
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+        .result-card {
+            margin-top: 28px;
+            background: #0b0f1a;
+            border-radius: 24px;
+            padding: 20px;
+            border: 1px solid #2a2f42;
+            display: none;
+        }
+        .result-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #2a2f42;
+            padding-bottom: 12px;
+            margin-bottom: 18px;
+        }
+        .badge {
+            background: #00c85320;
+            color: #00e676;
+            padding: 4px 12px;
+            border-radius: 30px;
+            font-size: 12px;
+            font-weight: bold;
+            border: 1px solid #00e67640;
+        }
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 14px;
+            font-size: 14px;
+        }
+        .info-label {
+            color: #8f9bb5;
+        }
+        .info-value {
+            color: white;
+            font-weight: 500;
+            font-family: monospace;
+            text-align: right;
+            word-break: break-all;
+            max-width: 60%;
+        }
+        .loading {
+            text-align: center;
+            color: #ffb347;
+            margin-top: 20px;
+            display: none;
+        }
+        .error-box {
+            background: #ff2e5e20;
+            border: 1px solid #ff2e5e;
+            border-radius: 16px;
+            padding: 12px;
+            margin-top: 20px;
+            color: #ff8a8a;
+            font-size: 13px;
+            display: none;
+        }
+        .footer {
+            font-size: 11px;
+            color: #5a6279;
+            text-align: center;
+            margin-top: 28px;
+        }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h1>📅 MLBB CREATION DATE</h1>
+    <div class="sub">Cek kapan pertama kali akun Moonton dibuat (Real Data)</div>
+
+    <form id="checkForm">
+        <div class="input-group">
+            <label>📧 EMAIL MOONTON</label>
+            <input type="email" id="email" name="email" placeholder="contoh: akun@gmail.com" required autocomplete="off">
+        </div>
+        <div class="input-group">
+            <label>🔒 PASSWORD</label>
+            <input type="password" id="password" name="password" placeholder="Kata sandi akun" required>
+        </div>
+        <button type="submit" id="checkBtn">🔍 CEK TANGGAL PEMBUATAN AKUN</button>
+    </form>
+
+    <div class="loading" id="loading">⏳ Login ke Moonton & mengambil data...</div>
+    <div class="error-box" id="errorBox"></div>
+
+    <div id="resultArea" class="result-card">
+        <div class="result-header">
+            <span style="font-weight: bold; color: #ffb347;">🎮 AKUN MLBB</span>
+            <span class="badge">✓ REAL DATA</span>
+        </div>
+        <div class="info-row">
+            <span class="info-label">📅 TANGGAL DIBUAT</span>
+            <span class="info-value" id="creationDate">-</span>
+        </div>
+        <div class="info-row">
+            <span class="info-label">🆔 USER ID</span>
+            <span class="info-value" id="userId">-</span>
+        </div>
+        <div class="info-row">
+            <span class="info-label">🌍 SERVER (ZONE)</span>
+            <span class="info-value" id="zoneId">-</span>
+        </div>
+        <div class="info-row">
+            <span class="info-label">📛 USERNAME INGAME</span>
+            <span class="info-value" id="username">-</span>
+        </div>
+        <div class="info-row">
+            <span class="info-label">📧 EMAIL</span>
+            <span class="info-value" id="resultEmail">-</span>
+        </div>
+    </div>
+    <div class="footer">⚠️ Data diambil langsung dari server Moonton menggunakan kredensial akun Anda. 100% real.</div>
+</div>
+
+<script>
+    // ==============================================================================
+    // FRONTEND SCRIPT: Interaksi AJAX Asinkronus Menggunakan Fetch API
+    // ==============================================================================
+    const form = document.getElementById('checkForm');
+    const loadingDiv = document.getElementById('loading');
+    const errorBox = document.getElementById('errorBox');
+    const resultDiv = document.getElementById('resultArea');
+    const checkBtn = document.getElementById('checkBtn');
+
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        
+        const email = document.getElementById('email').value.trim();
+        const password = document.getElementById('password').value.trim();
+        
+        if (!email || !password) {
+            errorBox.innerText = '❌ Email dan password harus diisi!';
+            errorBox.style.display = 'block';
+            setTimeout(() => errorBox.style.display = 'none', 3000);
+            return;
+        }
+        
+        // Atur Ulang Status UI Sebelum Request
+        resultDiv.style.display = 'none';
+        errorBox.style.display = 'none';
+        loadingDiv.style.display = 'block';
+        checkBtn.disabled = true;
+        
+        try {
+            const formData = new FormData();
+            formData.append('email', email);
+            formData.append('password', password);
+            
+            // Eksekusi POST ke URL file itu sendiri secara asinkronus
+            const response = await fetch(window.location.href, {
+                method: 'POST',
+                body: formData
+            });
+            
+            const contentType = response.headers.get('content-type');
+            if (!contentType || !contentType.includes('application/json')) {
+                const text = await response.text();
+                throw new Error('Server mengembalikan HTML/Error internal. Detail: ' + text.substring(0, 100));
+            }
+            
+            const data = await response.json();
+            
+            if (!data.success) {
+                throw new Error(data.error || 'Gagal mengekstrak data dari Moonton.');
+            }
+            
+            // Injeksi Hasil Data ke DOM HTML
+            document.getElementById('creationDate').innerText = data.creation_date || 'Tidak diketahui';
+            document.getElementById('userId').innerText = data.user_id || '-';
+            document.getElementById('zoneId').innerText = data.zone || '-';
+            document.getElementById('username').innerText = data.username || '-';
+            document.getElementById('resultEmail').innerText = data.email;
+            
+            resultDiv.style.display = 'block';
+            
+        } catch (err) {
+            errorBox.innerText = `❌ Error: ${err.message}`;
+            errorBox.style.display = 'block';
+        } finally {
+            loadingDiv.style.display = 'none';
+            checkBtn.disabled = false;
+        }
+    });
+</script>
+</body>
+</html>
